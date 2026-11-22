@@ -83,9 +83,17 @@ const ListEvent = ({ eventses }: Props) => {
                                 {isAdmin ? (
                                     <div className="flex items-center gap-2">
                                         <Switch
-                                            checked={events.is_active}
+                                            checked={!!events.is_active}
                                             onCheckedChange={(checked) =>
-                                                router.patch(route('event.toggle', events.id), { is_active: checked }, { preserveScroll: true })
+                                                router.patch(
+                                                    route('event.toggle', events.id),
+                                                    { is_active: checked },
+                                                    {
+                                                        preserveScroll: true,
+                                                        preserveState: true,
+                                                        onError: (errors) => console.error('Toggle gagal:', errors),
+                                                    },
+                                                )
                                             }
                                         />
                                         <span className={`text-xs font-medium ${events.is_active ? 'text-green-600' : 'text-gray-400'}`}>

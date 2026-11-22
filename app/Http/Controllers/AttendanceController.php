@@ -379,15 +379,19 @@ class AttendanceController extends Controller
             return back()->with('error', 'Absensi sudah ditutup');
         }
 
-        // Cek apakah sudah join
-        $already = $attendance->users()->where('users.id', $user->id)->exists();
-
-        if ($already) {
-            return back()->with('info', 'Kamu sudah terdaftar');
+        if (! $attendance->event?->is_active) {
+            return back()->with('error', 'Kegiatan ini belum diaktifkan');
         }
 
-        // Masukkan user ke attendance
-        $attendance->users()->attach($user->id);
+        $joined = $attendance->users()->where('users.id', $user->id)->first();
+
+        if ($joined) {
+            return back()->with('info', $joined->pivot?->attended_at
+                ? 'Kamu sudah hadir (check-in sudah tercatat.'
+                : 'Kamu sudah terdaftar. Silahkan check-in (Hadir)');
+        }
+
+        $attendance->users()->syncWithoutDetaching([$user->id]);
 
         return back()->with('success', 'Berhasil mendaftar kehadiran');
     }
@@ -423,7 +427,7 @@ class AttendanceController extends Controller
             ->where('is_active', true)
             ->firstOrFail();
 
-        $attendance = Attendance::where('events_id', $event->id)->first();
+        $attendance = $this->attendanceFor($event);
 
         if ($attendance && in_array($attendance->status, ['Sudah Terlaksana', 'Dibatalkan'])) {
             return Inertia::render('attendance/scan', [
@@ -470,28 +474,33 @@ class AttendanceController extends Controller
     public function joinByEvent(Request $request, Event $event)
     {
         $user = $request->user();
-        if (! $user) abort(403, 'Harus login');
+        if (! $user) abort(403, 'Login Terlebih Dahulu');
 
-        $attendance = Attendance::where('events_id', $event->id)
-            ->whereNotIn('status', ['Sudah Terlaksana', 'Dibatalkan'])
-            ->firstOrFail();
+        if (! $event->is_active) {
+            return back()->with('error', 'Kegiatan ini belum diaktifkan');
+        }
 
-        $joinedUser = $attendance->users()->whereKey($user->id)->first();
+        $attendance = $this->attendanceFor($event);
 
-        if ($joinedUser) {
-            $alreadyPresent = $joinedUser->pivot?->attended_at !== null;
+        if (in_array($attendance->status, ['Sudah Terlaksana', 'Dibatalkan'], true)) {
+            return back()->with('error', 'Absensi kegiatan ini sudah ditutup');
+        }
 
+        $joined = $attendance->users()->whereKey($user->id)->first();
+
+        if ($joined) {
             return back()->with(
-                $alreadyPresent ? 'info' : 'info',
-                $alreadyPresent ? 'Kamu sudah hadir (check-in sudah tercatat)' : 'Kamu sudah join daftar hadir. Silahkan check-in (Hadir)',
+                'info',
+                $joined->pivot?->attended_at 
+                    ? 'Kamu sudah hadir (check-in sudah tercatat)'
+                    : 'Kamu sudah join daftar hadir. Silahkan check-in (Hadir)',
             );
         }
 
-        $attendance->users()->attach($user->id, [
-            'created_at' => now(),
-            'updated_at' => now(),
+        $attendance->users()->syncWithoutDetaching([
+            $user->id => ['created_at' => now(), 'updated_at' => now()],
         ]);
-
+        
         return back()->with('success', 'Berhasil join daftar hadir. Silahkan check-in (Hadir)');
     }
 
@@ -517,8 +526,8 @@ class AttendanceController extends Controller
         }
 
         $event = $attendance->event;
-        if (! $event) {
-            return back()->with('error', 'Event tidak ditemukan');
+        if (! $event->is_active) {
+            return back()->with('error', 'Kegiatan ini belum aktif');
         }
 
         $hadirId = AbsentReason::where('name', 'Hadir')->value('id');
@@ -589,6 +598,15 @@ class AttendanceController extends Controller
         $a = sin($dLat/2)**2 + cos(deg2rad($lat1)) * cos(deg2rad($lat2)) * sin($dLng/2)**2;
 
         return 2 * $earth * asin((min(1, $a)));
+    }
+
+    private function attendanceFor(Event $event): Attendance
+    {
+        return Attendance::where('events_id', $event->id)->orderBy('id')->first()
+            ?? Attendance::create([
+                'events_id' => $event->id,
+                'status' => 'Sedang Berlangsung',
+            ]);
     }
 
 }

@@ -7,6 +7,7 @@ use App\Http\Requests\UpdateEventRequest;
 use App\Models\Event;
 use App\Models\EventType;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 
@@ -122,34 +123,38 @@ class EventController extends Controller
     public function toggle(Request $request, Event $event)
     {
         $this->pass('update event');
-
-        // ⛔ hanya admin & superadmin
-        if (! auth()->user()->hasAnyRole(['Admin', 'Superadmin'])) {
+    
+        // hanya admin & superadmin
+        if (! $request->user()->hasAnyRole(['Admin', 'Superadmin'])) {
             abort(403, 'Tidak punya akses');
         }
-
+    
         $validated = $request->validate([
             'is_active' => ['required', 'boolean'],
         ]);
-
-        // 🔁 Jika event diaktifkan & belum punya QR
-        if ($validated['is_active'] && empty($event->qr_token)) {
-            $event->qr_token = Str::random(32);
-        }
-
-        // 🔁 Jika event dinonaktifkan
-        if (! $validated['is_active']) {
-            $event->qr_token = null;
-
-            $event->attendances()->update([
-                'status' => 'Sudah Terlaksana'
-            ]);
-        }
-
-        $event->is_active = $validated['is_active'];
-        $event->save();
-
-        return back()->with('success', 'Status event berhasil diperbarui');
+    
+        $active = (bool) $validated['is_active'];
+    
+        DB::transaction(function () use ($event, $active) {
+            if ($active && empty($event->qr_token)) {
+                $event->qr_token = Str::random(32);
+            }
+    
+            $event->is_active = $active;
+            $event->save();
+    
+            $attendances = $event->attendances()->where('status', '!=', 'Dibatalkan');
+    
+            if ($active) {
+                $attendances->whereIn('status', ['Rencana', 'Sudah Terlaksana'])
+                    ->update(['status' => 'Sedang Berlangsung']);
+            } else {
+                $attendances->where('status', 'Sedang Berlangsung')
+                    ->update(['status' => 'Sudah Terlaksana']);
+            }
+        });
+    
+        return back()->with('success', $active ? 'Absensi dibuka.' : 'Absensi ditutup.');
     }
 
     public function regenerateQr(Event $event)
